@@ -25,6 +25,14 @@ What was already checked on the work laptop: `tools/selftest.js` (92 pass) and t
 (add, mouse and touch drag, arrow keys, reload, done, carry-over, tomorrow, ☀ toggle, editor date). Sync against the
 real Supabase was never exercised. Delete this section once step 6 is done.
 
+**Progress 2026-12-01 (personal laptop): steps 1–5 done.** Only 0008 was pending; it is applied and the columns
+match. Tests were run before the connector deploy (16 suites pass, first try), then `mcp` was deployed (20 tools) and
+answered live with real tasks. Browser checks on the branch: self-test 92, autosave, shopping, per-project shopping,
+task board, and the online walkthrough against mocked Supabase (task push now carries `planned_for` /
+`plan_position`). `main` fast-forwarded to `7815ffd` and pushed; the Pages run succeeded and `js/plan.js` is live.
+**Step 6 is the owner's:** use My day in the live app on two devices, and in a NEW Claude chat (older chats keep the
+old tool list) ask for today's plan and try `plan_day`.
+
 ## What the owner asked for (all decided, do not re-ask)
 
 - **Name: Synaptask** (synapse + task), chosen on 2026-11-16 after checking the Play Store and the web:
