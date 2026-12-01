@@ -18,6 +18,31 @@ export async function setStatus(id, status) {
   await store.save('tasks', { ...t, completed_at: null, started_at: status === 'ongoing' ? t.started_at || nowIso() : null });
 }
 
+// ---------------------------------------------------------------- My day (plan.js draws the page)
+
+/** Tasks a day plan can hold: personal ones, plus work ones while the Work section is unlocked. */
+export const planPool = () => [...store.list('tasks'), ...(store.workUnlocked() ? store.list('tasks', 'work') : [])];
+
+/** Finished for the day it was planned for. A repeating task never closes, so it counts as done
+ *  when this occurrence was ticked off on or after that day. */
+export function doneForPlan(t) {
+  if (t.completed_at) return true;
+  return !!(t.recurrence && t.last_completed_at && t.planned_for && ymd(new Date(t.last_completed_at)) >= t.planned_for);
+}
+
+/** The tasks planned for a day (YYYY-MM-DD), in the user's order. */
+export const planFor = (date) => planPool().filter((t) => t.planned_for === date)
+  .sort((a, b) => ((a.plan_position || 0) - (b.plan_position || 0)) || ((a.created_at || '') < (b.created_at || '') ? -1 : 1));
+
+export const nextPlanPosition = (date) => planFor(date).reduce((m, t) => Math.max(m, (t.plan_position || 0) + 1), 0);
+
+/** Put a task at the end of a day's plan, or take it out of any plan (date = null). */
+export async function planTask(id, date) {
+  const t = store.get('tasks', id);
+  if (!t || (t.planned_for || null) === (date || null)) return;
+  await store.save('tasks', { ...t, planned_for: date || null, plan_position: date ? nextPlanPosition(date) : 0 });
+}
+
 // List or board, remembered per device.
 const LAYOUT_KEY = 'synaptask:task-layout';
 export const taskLayout = () => (ls.get(LAYOUT_KEY, 'list') === 'board' ? 'board' : 'list');
@@ -109,7 +134,7 @@ export function viewModel(route) {
 }
 
 /** The small labels under a task title. `board` leaves out what the column already says. */
-function taskChips(t, showCat, board = false) {
+export function taskChips(t, showCat, board = false, inPlan = false) {
   const t0 = today();
   const id = esc(t.id);
   const isDone = !!t.completed_at;
@@ -131,6 +156,10 @@ function taskChips(t, showCat, board = false) {
   }
   if (cat && showCat) chips.push(`<span class="chip plain"><i class="dot" style="background:${safeColor(cat.color)}"></i>${esc(cat.name)}</span>`);
   if (idea) chips.push(`<span class="chip plain">Idea · ${esc(idea.title)}</span>`);
+  if (!inPlan && !isDone && t.planned_for && t.planned_for !== t0) {
+    chips.push(`<span class="chip plain">${ICON.myday}${t.planned_for < t0 ? 'Was planned' : 'Planned'} ${esc(fmtDate(t.planned_for))}</span>`);
+  }
+  if (t._space === 'work' && inPlan) chips.push('<span class="chip plain">Work</span>');
   if (t.source === 'claude') chips.push('<span class="chip claude">from Claude</span>');
   return chips;
 }
@@ -154,6 +183,11 @@ function taskRow(t, showCat) {
       ${chips.length ? `<div class="task-meta">${chips.join('')}</div>` : ''}
       ${t.notes ? `<div class="task-notes">${esc(t.notes.slice(0, 160))}</div>` : ''}
     </div>
+    ${isDone ? '' : (() => {
+      const on = t.planned_for === today();
+      return `<button type="button" class="icon-btn myday-btn ${on ? 'on' : ''}" data-act="plan-toggle" data-id="${id}" aria-pressed="${on}"
+        title="${on ? 'In My day · tap to take it out' : 'Add to My day'}" aria-label="${on ? 'Remove from My day' : 'Add to My day'}">${ICON.myday}</button>`;
+    })()}
   </li>${subList}`;
 }
 
@@ -262,6 +296,13 @@ export const actions = {
   'sub-toggle': (el) => toggleSub(el.dataset.id, el.dataset.sub),
   'toggle-done': () => { state.showDone = !state.showDone; rerender(); },
   'task-start': (el) => setStatus(el.dataset.id, 'ongoing'),
+  'plan-toggle': async (el) => {
+    const t = store.get('tasks', el.dataset.id);
+    if (!t) return;
+    const t0 = today();
+    await planTask(t.id, t.planned_for === t0 ? null : t0);
+    toast(t.planned_for === t0 ? 'Taken out of My day' : 'Added to My day');
+  },
   'task-layout': (el) => { ls.set(LAYOUT_KEY, el.dataset.layout === 'board' ? 'board' : 'list'); rerender(); },
 };
 
@@ -303,6 +344,10 @@ export function openTaskEditor(idOrDraft, onDone) {
         <label class="field"><span>Due date</span><input type="date" name="due_date" value="${esc(draft.due_date || '')}"></label>
         <label class="field"><span>Time (optional)</span><input type="time" name="due_time" value="${esc(draft.due_time || '')}"></label>
       </div>
+      <div class="field"><span>In My day on</span>
+        <span class="inline"><input type="date" name="planned_for" value="${esc(draft.planned_for || '')}" aria-label="Day this task is planned for">
+          <button type="button" class="btn ghost small" data-dact="plan-today">Today</button>
+          <button type="button" class="btn ghost small" data-dact="plan-tomorrow">Tomorrow</button></span></div>
       <div class="row">
         <label class="field"><span>Repeat</span><select name="freq">
           ${opt('', 'Never', rule.freq)}${opt('daily', 'Daily', rule.freq)}${opt('weekly', 'Weekly', rule.freq)}${opt('monthly', 'Monthly', rule.freq)}${opt('yearly', 'Yearly', rule.freq)}</select></label>
@@ -339,6 +384,8 @@ export function openTaskEditor(idOrDraft, onDone) {
       if (name === 'sub-add') { readSubs(); addPendingSub(); drawSubs(); $('#sub-new', form).focus(); }
       if (name === 'sub-del') { readSubs(); subs.splice(Number(el.dataset.i), 1); drawSubs(); }
       if (name === 'sub-check') { subs[Number(el.dataset.i)].done = el.checked; }
+      if (name === 'plan-today') form.elements.planned_for.value = today();
+      if (name === 'plan-tomorrow') form.elements.planned_for.value = addDays(today(), 1);
       if (name === 'discard') {
         await form.discardAutosave();
         if (savedId) await store.remove('tasks', savedId);
@@ -368,10 +415,16 @@ export function openTaskEditor(idOrDraft, onDone) {
     const status = fd.get('status') || 'todo';
     const started_at = status === 'todo' ? null : cur.started_at || nowIso();
     const completed_at = status === 'done' ? cur.completed_at || nowIso() : null;
+    // My day: a task moved to another day goes to the end of that day's list.
+    const planned_for = fd.get('planned_for') || null;
+    const plan_position = !planned_for ? 0
+      : planned_for === (cur.planned_for || null) && cur.plan_position != null ? cur.plan_position : nextPlanPosition(planned_for);
     return {
       ...draft,
       started_at,
       completed_at,
+      planned_for,
+      plan_position,
       title: String(fd.get('title')).trim(),
       notes: String(fd.get('notes')),
       category_id: fd.get('category_id') || null,

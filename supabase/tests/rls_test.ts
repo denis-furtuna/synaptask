@@ -69,6 +69,10 @@ Deno.test({ name: 'rls: every caller sees exactly what it should', sanitizeResou
   ok(!r.error, `A inserts task: ${r.error?.message}`);
   r = await as(userA, `update public.tasks set started_at = now() where id = 'aaaaaaaa-0000-4000-8000-000000000002' returning started_at`);
   ok(!r.error && r.rows[0]?.started_at, `A marks a task ongoing (0007): ${r.error?.message}`);
+  r = await as(userA, `update public.tasks set planned_for = '2026-12-01', plan_position = 2 where id = 'aaaaaaaa-0000-4000-8000-000000000002' returning planned_for`);
+  ok(!r.error && r.rows.length === 1, `A plans a task for a day (0008): ${r.error?.message}`);
+  r = await as(userA, `update public.tasks set plan_position = 2000000 where id = 'aaaaaaaa-0000-4000-8000-000000000002'`);
+  ok(r.error?.code === '23514', `plan_position out of range is refused (got ${r.error?.code})`);
   r = await as(userA, `insert into public.ideas (title, tags, links) values ('Idea A', '["pwa"]', '["https://example.com"]')`);
   ok(!r.error, `A inserts idea: ${r.error?.message}`);
   r = await as(userA, `insert into public.vaults (user_id, record, public_key) values ($1, '{"version":1}', '{"kty":"RSA","n":"x","e":"AQAB"}')`, [A]);

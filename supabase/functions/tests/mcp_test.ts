@@ -169,7 +169,7 @@ Deno.test({ name: 'mcp: tools', sanitizeResources: false, sanitizeOps: false }, 
   const names = (list.body?.result?.tools || []).map((t: any) => t.name).sort();
   assert(JSON.stringify(names) === JSON.stringify(['add_idea', 'add_shopping_items', 'add_task', 'add_work_task', 'complete_task', 'complete_work_task',
     'delete_shopping_item', 'delete_task', 'delete_work_task', 'list_categories', 'list_ideas', 'list_shopping', 'list_tasks',
-    'list_work_categories', 'list_work_tasks', 'update_idea', 'update_shopping_item', 'update_task', 'update_work_task']), `tools: ${names}`);
+    'list_work_categories', 'list_work_tasks', 'plan_day', 'update_idea', 'update_shopping_item', 'update_task', 'update_work_task']), `tools: ${names}`);
 
   const added = await call(token, 'add_task', {
     title: 'Water the plants', category: 'home', priority: 'medium', due_date: '2026-11-20', due_time: '09:30',
@@ -313,6 +313,39 @@ Deno.test({ name: 'mcp: task status (todo / ongoing / done)', sanitizeResources:
   assert(!rep.isError, 'repeating task added');
 });
 
+Deno.test({ name: 'mcp: day plan (My day)', sanitizeResources: false, sanitizeOps: false }, async () => {
+  const mk = async (title: string) => {
+    const r = await call(token, 'add_task', { title });
+    assert(!r.isError, `add ${title}: ${r.text}`);
+    return tables.tasks.find((x) => x.title === title)!;
+  };
+  const a = await mk('Plan A'), b = await mk('Plan B'), c = await mk('Plan C');
+  const day = '2026-12-01';
+  const set = await call(token, 'plan_day', { date: day, task_ids: [b.id, a.id] });
+  assert(!set.isError && set.json.plan.map((t: any) => t.title).join() === 'Plan B,Plan A', `replace sets the order: ${set.text}`);
+  assert(b.planned_for === day && b.plan_position === 0 && a.plan_position === 1, 'positions stored');
+
+  const app = await call(token, 'plan_day', { date: day, task_ids: [c.id, b.id], mode: 'append' });
+  assert(app.json.plan.map((t: any) => t.title).join() === 'Plan B,Plan A,Plan C', `append keeps the plan and adds new ones at the end: ${app.text}`);
+
+  const listed = await call(token, 'list_tasks', { view: 'planned', date: day });
+  assert(listed.json.plan?.map((t: any) => `${t.order}:${t.title}`).join() === '1:Plan B,2:Plan A,3:Plan C', `view planned: ${listed.text}`);
+
+  await call(token, 'complete_task', { id: a.id });
+  const after = await call(token, 'list_tasks', { view: 'planned', date: day });
+  assert(after.json.count === 3 && after.json.done === 1 && after.json.plan[1].done === true, `done tasks stay in the plan: ${after.text}`);
+
+  const repl = await call(token, 'plan_day', { date: day, task_ids: [c.id] });
+  assert(repl.json.count === 1 && b.planned_for === null && a.planned_for === null && c.plan_position === 0, `replace takes the rest out: ${repl.text}`);
+
+  const moved = await call(token, 'plan_day', { date: '2026-12-02', task_ids: [c.id], mode: 'append' });
+  assert(!moved.isError && c.planned_for === '2026-12-02', 'planning a task for another day moves it');
+
+  const bad = await call(token, 'plan_day', { date: day, task_ids: ['99999999-9999-4999-8999-999999999999'] });
+  assert(bad.isError && /No task/.test(bad.text), `unknown id -> error: ${bad.text}`);
+  assert(c.planned_for === '2026-12-02', 'a failed call changes nothing');
+});
+
 Deno.test({ name: 'mcp: shopping list', sanitizeResources: false, sanitizeOps: false }, async () => {
   const added = await call(token, 'add_shopping_items', { items: [
     { title: 'Milk', quantity: '2 l', category: 'groceries' },
@@ -363,7 +396,7 @@ Deno.test({ name: 'mcp: shopping list', sanitizeResources: false, sanitizeOps: f
 Deno.test({ name: 'mcp: an app that is not on the trusted list gets nothing', sanitizeResources: false, sanitizeOps: false }, async () => {
   const evil = await jwt({ sub: USER, role: 'authenticated', aal: 'aal2', email: 'me@example.com', client_id: 'look-alike' });
   const list = await rpc(evil, 'tools/list');
-  assert((list.body?.result?.tools || []).length === 19, 'tools/list still answers (nothing secret in it)');
+  assert((list.body?.result?.tools || []).length === 20, 'tools/list still answers (nothing secret in it)');
   const before = seen.length;
   for (const [name, args] of [['list_tasks', {}], ['add_task', { title: 'planted' }], ['list_work_tasks', {}], ['add_work_task', { title: 'planted' }],
     ['list_shopping', {}], ['add_shopping_items', { items: [{ title: 'planted' }] }]] as const) {

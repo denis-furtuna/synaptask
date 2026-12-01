@@ -74,6 +74,10 @@ Work tasks live in a separate, locked section that is end-to-end encrypted on yo
 - **Tasks by category** with due dates and times, priorities, steps (subtasks) and daily, weekly,
   monthly or yearly repeats. Each task is **To do, Ongoing or Done**; every task view can be a list or a board
   with those three columns (drag cards on a computer, tap ▶ Start on a phone).
+- **My day**: plan a day by picking tasks (due ones are suggested first) and dragging them into the order
+  you'll do them, by mouse or finger. Done tasks stay in the plan, struck through, with a progress bar. Unfinished
+  tasks from earlier days can be moved to today in one tap. Plan tomorrow (or any day) the same way. Every task row
+  has a ☀ button to add it to today, and the task editor has an *In My day on* date.
 - **Project ideas board** with the stages Idea → Planning → Building → Done. Each idea has notes,
   tags, links and its own task list.
 - **Shopping list** with your own categories (Groceries, For projects, Fun… editable); tick items off as you
@@ -294,6 +298,7 @@ Ask Claude in any chat:
 
 - *"Add 'renew passport' to Synaptask for next Friday, high priority."*
 - *"What's due today?"*
+- *"Plan my day: the report first, then the gym, then call the bank."*
 - *"Add milk, eggs and 2 rolls of PLA (for projects) to my shopping list."*
 - *"Put 'prepare Q4 review' in my work tasks."*
 - *"What's on my work list this week?"* This one needs your approval: open Synaptask → **Work**, pick a
@@ -315,7 +320,8 @@ limit or *Stop now* does.
 
 ### Connector tools
 
-`list_categories`, `list_tasks`, `add_task`, `update_task`, `complete_task`, `delete_task`, `list_ideas`,
+`list_categories`, `list_tasks` (view `planned` reads a day plan), `add_task`, `update_task`, `complete_task`,
+`delete_task`, `plan_day`, `list_ideas`,
 `add_idea`, `update_idea`, `list_shopping`, `add_shopping_items`, `update_shopping_item`, `delete_shopping_item`,
 `add_work_task`, and with your approval `list_work_categories`, `list_work_tasks`,
 `update_work_task`, `complete_work_task`, `delete_work_task`.

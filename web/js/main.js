@@ -6,6 +6,7 @@ import { $, esc, bus, toast, ICON, safeColor, today, fmtLongDate } from './util.
 import * as tasks from './tasks.js';
 import * as ideas from './ideas.js';
 import * as shopping from './shopping.js';
+import * as plan from './plan.js';
 import * as work from './work.js';
 import * as settings from './settings.js';
 import * as auth from './auth.js';
@@ -63,6 +64,7 @@ function sidebar(route) {
   const workCount = store.workUnlocked() ? store.list('tasks', 'work').filter((t) => !t.completed_at).length : 0;
   return `<aside class="side" id="side" aria-label="Navigation">
     <div class="brand">${ICON.logo}<span>synap<i>task</i></span></div>
+    ${navLink('#/plan', ICON.myday, 'My day', plan.openToday(), v === 'plan')}
     ${navLink('#/today', ICON.today, 'Today', c.today, v === 'today')}
     ${navLink('#/upcoming', ICON.upcoming, 'Upcoming', c.upcoming, v === 'upcoming')}
     ${navLink('#/inbox', ICON.inbox, 'Inbox', c.inbox, v === 'inbox')}
@@ -107,6 +109,12 @@ function page(route) {
       body = shopping.renderShopping(route, state.search);
       break;
     }
+    case 'plan':
+      ({ title, sub, actions } = plan.header(route));
+      body = plan.renderPlan(route);
+      wide = true;
+      showSearch = false;
+      break;
     case 'settings':
       title = 'Settings';
       body = settings.renderSettings();
@@ -183,7 +191,8 @@ function restore(snap) {
 }
 
 function render() {
-  if (!booted) return;
+  if (!booted || plan.isDragging()) return; // the drop re-renders
+
   const snap = snapshot();
   document.body.classList.toggle('nav-open', state.navOpen);
   root.innerHTML = `<div class="shell">${sidebar(state.route)}<div class="scrim" data-act="nav-close"></div>${page(state.route)}</div>`;
@@ -203,6 +212,7 @@ const ACTIONS = {
   ...tasks.actions,
   ...ideas.actions,
   ...shopping.actions,
+  ...plan.actions,
   ...work.actions,
   ...settings.actions,
   'task-new': () => {
@@ -240,6 +250,7 @@ const FORMS = {
     await ideas.quickAddIdea(title);
   },
   'quick-shop': (fd, form) => shopping.quickAdd(fd, form),
+  'quick-plan': (fd, form) => plan.quickAdd(fd, form),
   ...work.forms,
 };
 
@@ -270,6 +281,7 @@ function wireEvents() {
 
   document.addEventListener('input', (e) => {
     if (e.target.id === 'search') { state.search = e.target.value; scheduleRender(); }
+    if (e.target.id === 'plan-filter') { state.planFilter = e.target.value; scheduleRender(); }
   });
 
   document.addEventListener('keydown', (e) => {
@@ -283,7 +295,7 @@ function wireEvents() {
     if (e.key === 'Escape' && state.navOpen) { state.navOpen = false; render(); return; }
     const typing = t.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]');
     if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === '/') { const s = $('#search'); if (s) { e.preventDefault(); s.focus(); } }
+    if (e.key === '/') { const s = $('#search') || $('#plan-filter'); if (s) { e.preventDefault(); s.focus(); } }
     if (e.key === 'n') { const q = $('#quick-input'); if (q) { e.preventDefault(); q.focus(); } }
   });
 
@@ -300,7 +312,7 @@ function wireEvents() {
     const prev = state.route.view;
     state.route = parseRoute();
     state.navOpen = false;
-    if (prev !== state.route.view) state.search = '';
+    if (prev !== state.route.view) { state.search = ''; state.planFilter = ''; state.planShowAll = false; }
     if (state.route.view === 'work' && !state.vaultRecord) refreshVaultRecord();
     if (state.route.view === 'work') work.refreshAccess(true);
     render();
@@ -343,6 +355,8 @@ function wireEvents() {
     if (dragKind === 'task') run(tasks.setStatus, id, col.dataset.status);
     else run(ideas.moveIdea, id, col.dataset.stage);
   });
+
+  plan.wireReorder();
 
   bus.on('render', scheduleRender);
   bus.on('change', scheduleRender);

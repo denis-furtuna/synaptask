@@ -3,7 +3,8 @@ import { nextDue, anchorRule, describeRule } from '../web/js/recurrence.js';
 import * as vault from '../web/js/vault.js';
 import * as store from '../web/js/store.js';
 import { online } from '../web/js/backend.js';
-import { remindAt, esc, claudeRedirect } from '../web/js/util.js';
+import { remindAt, esc, claudeRedirect, today, addDays } from '../web/js/util.js';
+import { planFor, planTask, nextPlanPosition, doneForPlan, toggleTask } from '../web/js/tasks.js';
 
 const log = document.getElementById('log');
 let pass = 0, fail = 0, list = null;
@@ -173,8 +174,36 @@ async function storeTests() {
   check(!Object.keys(localStorage).some((k) => k.startsWith(`synaptask:${ns}:`)), 'clearLocal removes everything for the user');
 }
 
+async function planTests() {
+  section('My day (day plan)');
+  const ns = `selftest-plan-${Date.now()}`;
+  store.init(ns);
+  const t0 = today(), t1 = addDays(t0, 1);
+  const a = await store.save('tasks', { title: 'Plan A' }, 'personal');
+  const b = await store.save('tasks', { title: 'Plan B' }, 'personal');
+  const c = await store.save('tasks', { title: 'Plan C', due_date: t0, recurrence: { freq: 'daily', interval: 1 } }, 'personal');
+  eq(planFor(t0).length, 0, 'nothing planned at first');
+  await planTask(b, t0); await planTask(a, t0); await planTask(c, t0);
+  eq(planFor(t0).map((t) => t.title), ['Plan B', 'Plan A', 'Plan C'], 'tasks join the end of the day in the order added');
+  eq(nextPlanPosition(t0), 3, 'next position is after the last one');
+  await planTask(a, t1);
+  eq([planFor(t0).map((t) => t.title), planFor(t1).map((t) => t.title)], [['Plan B', 'Plan C'], ['Plan A']], 'planning for another day moves the task');
+  await planTask(a, null);
+  eq([store.get('tasks', a).planned_for, planFor(t1).length], [null, 0], 'taking a task out of the plan');
+  await toggleTask(b);
+  check(doneForPlan(store.get('tasks', b)) && planFor(t0).length === 2, 'a finished task stays in the plan, as done');
+  await toggleTask(c);
+  const rc = store.get('tasks', c);
+  check(!rc.completed_at && rc.due_date > t0 && doneForPlan(rc) && rc.planned_for === t0, 'a repeating task ticked off today counts as done for today', JSON.stringify(rc));
+  const bad = await store.save('tasks', { title: 'Bad', planned_for: 'someday', plan_position: 1e9 }, 'personal');
+  eq([store.get('tasks', bad).planned_for, store.get('tasks', bad).plan_position], [null, 0], 'bad plan values sanitised');
+  const backup = store.exportData();
+  check(backup.tasks.some((t) => t.planned_for === t0), 'backup keeps the plan');
+  store.clearLocal();
+}
+
 (async () => {
-  for (const suite of [recurrenceTests, vaultTests, consentTests, storeTests]) {
+  for (const suite of [recurrenceTests, vaultTests, consentTests, storeTests, planTests]) {
     try { await suite(); } catch (e) { check(false, `${suite.name} crashed`, e?.stack || String(e)); }
   }
   const s = document.getElementById('summary');

@@ -7,6 +7,8 @@ export const state = {
   showDone: false,
   expanded: new Set(),  // task ids whose subtasks are shown inline
   showBought: false,    // shopping list: show the bought items
+  planFilter: '',       // My day: text in the "Add from your tasks" filter
+  planShowAll: false,   // My day: show every other task in the picker
   navOpen: false,
   user: null,
   vaultRecord: null,
@@ -17,6 +19,7 @@ export function parseRoute(hash = location.hash) {
   const p = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   if (p[0] === 'cat' && p[1]) return { view: 'cat', id: p[1] };
   if (p[0] === 'work') return { view: 'work', id: p[1] === 'cat' ? p[2] || null : null };
+  if (p[0] === 'plan') return { view: 'plan', date: /^\d{4}-\d{2}-\d{2}$/.test(p[1] || '') && !Number.isNaN(Date.parse(p[1])) ? p[1] : null };
   if (p[0] === 'shopping') return p[1] === 'project' ? { view: 'shopping', id: null, idea: p[2] || null } : { view: 'shopping', id: p[1] || null };
   if (['today', 'upcoming', 'inbox', 'all', 'ideas', 'settings'].includes(p[0])) return { view: p[0] };
   return { view: 'today' };

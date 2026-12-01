@@ -33,7 +33,7 @@ const UNTRUSTED = 'This connection is not on the trusted list in Synaptask, so i
 const PRIORITY = ['none', 'low', 'medium', 'high'] as const;
 const DOW = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
 const STAGES = ['idea', 'planning', 'building', 'done'] as const;
-const VIEWS = ['open', 'today', 'overdue', 'upcoming', 'ongoing', 'inbox', 'completed', 'all'] as const;
+const VIEWS = ['open', 'today', 'overdue', 'upcoming', 'ongoing', 'inbox', 'planned', 'completed', 'all'] as const;
 const STATUS = ['todo', 'ongoing', 'done'] as const;
 
 const id = z.uuid();
@@ -87,6 +87,7 @@ interface Task {
   id: string; title: string; notes: string; category_id: string | null; idea_id?: string | null; priority: number;
   due_date: string | null; due_time: string | null; recurrence: Rule | null; subtasks: Sub[];
   started_at?: string | null; completed_at: string | null; last_completed_at?: string | null; remind_at?: string | null; source?: string;
+  planned_for?: string | null; plan_position?: number;
   [extra: string]: unknown;
 }
 type AddArgs = { title: string; notes?: string; priority?: (typeof PRIORITY)[number]; due_date?: string; due_time?: string; recurrence?: RuleIn; steps?: string[] };
@@ -157,9 +158,18 @@ function taskOut(t: Task, cats: Cat[]) {
     done: !!t.completed_at,
     status: t.completed_at ? 'done' : t.started_at ? 'ongoing' : 'todo',
     ...(t.idea_id ? { idea_id: t.idea_id } : {}),
+    ...(t.planned_for ? { planned_for: t.planned_for } : {}),
     ...(t.source === 'claude' ? { added_by_claude: true } : {}),
   };
 }
+
+/** Order of a day plan: plan_position, then creation time. */
+const byPlan = (a: Task, b: Task) =>
+  ((a.plan_position ?? 0) - (b.plan_position ?? 0)) || String(a.created_at ?? '').localeCompare(String(b.created_at ?? ''));
+
+/** Finished for its planned day (same rule as doneForPlan in web/js/tasks.js). */
+const doneForPlan = (t: Task, zone: string) => !!t.completed_at ||
+  !!(t.recurrence && t.last_completed_at && t.planned_for && todayIn(zone, Date.parse(t.last_completed_at)) >= t.planned_for);
 
 /** Fields of a new task (personal or work). */
 function newTask(a: AddArgs, zone: string, categoryId: string | null) {
@@ -228,6 +238,7 @@ function taskCompletion(t: Task, zone: string): { patch: Partial<Task>; message:
 
 function inView(t: Task, view: (typeof VIEWS)[number], today: string): boolean {
   if (view === 'completed') return !!t.completed_at;
+  if (view === 'planned') return t.planned_for === today; // done ones too: the plan shows the whole day
   if (view !== 'all' && t.completed_at) return false;
   if (view === 'today') return !!t.due_date && t.due_date <= today;
   if (view === 'overdue') return !!t.due_date && t.due_date < today;
@@ -394,18 +405,36 @@ Deno.serve(
         server.registerTool('list_tasks', {
           title: 'List tasks',
           description: 'List personal tasks. Views: open (default, all unfinished), today (due today or overdue), overdue, ' +
-            'upcoming (due after today), ongoing (started, in progress), inbox (no category), completed, all. Each task has a status: todo, ongoing or done. Dates are in the user\'s time zone.',
+            'upcoming (due after today), ongoing (started, in progress), inbox (no category), planned (the user\'s plan for a day, ' +
+            '"My day" in the app, in the user\'s order; pass `date`, default today; done ones included), completed, all. ' +
+            'Each task has a status: todo, ongoing or done. Dates are in the user\'s time zone. To change a day plan use plan_day.',
           inputSchema: z.object({
             view: viewArg,
+            date: date.optional().describe('Only for view "planned": the day, YYYY-MM-DD. Default today.'),
             category: z.string().max(100).optional().describe('Category name or id'),
             idea_id: id.optional().describe('Only tasks belonging to this project idea'),
             search: searchArg,
             limit: limitArg,
           }),
           annotations: { readOnlyHint: true },
-        }, async ({ view, category, idea_id, search, limit }) => {
-          const today = todayIn(await tz());
+        }, async ({ view, date: day, category, idea_id, search, limit }) => {
+          const zone = await tz();
+          const today = todayIn(zone);
           let q = supabase.from('tasks').select('*').is('deleted_at', null);
+          if (view === 'planned') {
+            const d = day ?? today;
+            q = q.eq('planned_for', d);
+            const cats = await categories();
+            const catId = findCategory(cats, category);
+            if (catId) q = q.eq('category_id', catId);
+            if (idea_id) q = q.eq('idea_id', idea_id);
+            const { data, error } = await q.order('plan_position').limit(200);
+            if (error) throw new Error(error.message);
+            let rows = data.map(fromRow).sort(byPlan);
+            if (search) rows = rows.filter((t) => matchesSearch(t, search));
+            const plan = rows.slice(0, limit).map((t, i) => ({ order: i + 1, ...taskOut(t, cats), done: doneForPlan(t, zone) }));
+            return text({ today, date: d, count: plan.length, done: plan.filter((t) => t.done).length, plan });
+          }
           if (view === 'completed') q = q.not('completed_at', 'is', null);
           else if (view !== 'all') q = q.is('completed_at', null);
           if (view === 'today') q = q.lte('due_date', today);
@@ -455,6 +484,42 @@ Deno.serve(
           if (cat !== undefined) patch.category_id = cat;
           if (a.idea_id !== undefined) patch.idea_id = a.idea_id;
           return text({ updated: taskOut(await saveTask(a.id, patch), cats) });
+        });
+
+        server.registerTool('plan_day', {
+          title: 'Plan a day',
+          description: 'Set the user\'s plan for a day ("My day" in the app): which personal tasks to do that day and in what order. ' +
+            'mode "replace" (default) makes task_ids the whole plan, in that order; tasks that were planned for that day but are not ' +
+            'listed are taken out of the plan (they stay in the task list). mode "append" adds them at the end. A task is in at most ' +
+            'one day\'s plan, so planning it here moves it from any other day. Read a plan with list_tasks view "planned". ' +
+            'Work tasks cannot be planned here.',
+          inputSchema: z.object({
+            date: date.optional().describe('The day, YYYY-MM-DD. Default today in the user\'s time zone.'),
+            task_ids: z.array(id).max(100).describe('Personal task ids, in the order they should be done. Empty with replace clears the day.'),
+            mode: z.enum(['replace', 'append']).default('replace'),
+          }),
+        }, async ({ date: day, task_ids, mode }) => {
+          const zone = await tz();
+          const d = day ?? todayIn(zone);
+          const ids = [...new Set(task_ids)];
+          const picked: Task[] = [];
+          for (const taskId of ids) picked.push(await getTask(taskId)); // unknown ids fail before anything changes
+          const { data, error } = await supabase.from('tasks').select('*').is('deleted_at', null).eq('planned_for', d);
+          if (error) throw new Error(error.message);
+          const current = data.map(fromRow).sort(byPlan);
+          let order: Task[];
+          if (mode === 'append') {
+            order = [...current, ...picked.filter((t) => !current.some((c) => c.id === t.id))];
+          } else {
+            order = picked;
+            for (const t of current) if (!ids.includes(t.id)) await saveTask(t.id, { planned_for: null, plan_position: 0 });
+          }
+          const saved: Task[] = [];
+          for (const [i, t] of order.entries()) {
+            saved.push(t.planned_for === d && t.plan_position === i ? t : await saveTask(t.id, { planned_for: d, plan_position: i }));
+          }
+          const cats = await categories();
+          return text({ date: d, count: saved.length, plan: saved.map((t, i) => ({ order: i + 1, ...taskOut(t, cats), done: doneForPlan(t, zone) })) });
         });
 
         server.registerTool('complete_task', {
@@ -716,7 +781,8 @@ Deno.serve(
           const today = todayIn(await tz());
           const catId = findCategory(w.cats, category);
           let rows = w.tasks.filter((t) => inView(t, view, today) && (!catId || t.category_id === catId) && (!search || matchesSearch(t, search)));
-          rows = view === 'completed' ? rows.sort((a, b) => String(b.completed_at).localeCompare(String(a.completed_at))) : rows.sort(byDue);
+          rows = view === 'completed' ? rows.sort((a, b) => String(b.completed_at).localeCompare(String(a.completed_at)))
+            : view === 'planned' ? rows.sort(byPlan) : rows.sort(byDue);
           rows = rows.slice(0, limit);
           return text({ today, count: rows.length, tasks: rows.map((t) => taskOut(t, w.cats)), note: until(w.until) });
         });

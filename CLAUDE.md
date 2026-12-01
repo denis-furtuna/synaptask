@@ -35,6 +35,16 @@ the code. Read it fully before continuing. Delete the "Current status" section o
 - **Added 2026-11-23:** autosave in every editor (the owner lost notes by forgetting Save), and a **Shopping list**
   ("lista de cumpărături") with its own editable categories (starters: Groceries, For projects, Fun), items with
   quantity, notes and an optional project idea, ticked off as bought; Claude can list, add, update and remove items.
+- **Added 2026-12-01:** **My day** ("plan the day": pick tasks for a day and put them in order). `tasks.planned_for`
+  (date, null = not planned) + `tasks.plan_position` (migration 0008); a task is in at most one day's plan. Route
+  `#/plan[/YYYY-MM-DD]`, first item in the sidebar (`plan.js`): ordered list with a drag grip (pointer events, so mouse
+  and touch; arrow keys on a focused grip), a picker "Add from your tasks" (due by that day, ongoing, others, with a
+  filter), quick add, ‹ Today Tomorrow › day switch, progress bar. Done tasks stay in the plan; a repeating task counts as
+  done for its planned day when `last_completed_at` is on/after that day (`doneForPlan`, same rule in the MCP function).
+  On today's plan, unfinished tasks from earlier plans get a "Move to today / Not now" banner. Task rows have a ☀ toggle
+  (`plan-toggle`) and the editor an "In My day on" date. Work tasks join the plan while Work is unlocked (the fields sit
+  in the encrypted payload). MCP: `plan_day` (replace / append, personal tasks only), `list_tasks` view `planned` with
+  `date`; tasks report `planned_for`. 20 tools in all.
 - "Secure everything well."
 - Task features: due dates + reminders, priorities, subtasks, recurring tasks
   (daily, weekly, monthly, yearly; the owner explicitly asked for daily, weekly and annual).
