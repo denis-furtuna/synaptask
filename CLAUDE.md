@@ -4,6 +4,27 @@ Personal to-do + project-ideas app with a Claude connector. This file is the han
 session that started the build; it holds every product decision the owner made and the state of
 the code. Read it fully before continuing. Delete the "Current status" section once the build is done.
 
+## Next: roll out My day (branch `plan-the-day`, written 2026-12-01)
+
+My day was built and committed on the owner's **work laptop**, which has no Supabase CLI, no Deno and no DB password,
+so nothing of it is live yet. Finish it here, on the personal laptop, **in this order**. The web app's sync sends
+`planned_for` / `plan_position` on every task, so if `main` deploys before the migration, task sync breaks.
+
+1. `git fetch origin && git checkout plan-the-day`. Do not merge into `main` yet.
+2. Migration 0008: `supabase db push --dry-run` first. Only `0008_day_plan.sql` should be pending; if 0005–0007 show
+   up too, stop and tell the owner. Then push it the same way 0001–0004 were pushed (password in `.secrets/`).
+   Check: `tasks` has `planned_for date` and `plan_position integer not null default 0`.
+3. Deploy the connector: `supabase functions deploy mcp --use-api`. It now has 20 tools (new `plan_day`).
+4. `deno test -A supabase/`. These suites were **not run** on the work laptop. The new and changed parts are the
+   "mcp: day plan (My day)" test, the tool count 19 → 20 and the `planned_for` checks in `rls_test.ts`. Fix what fails.
+5. Only then merge `plan-the-day` into `main` and push; the Pages action deploys the web app.
+6. Check in the live app: add tasks to My day, reorder them, reload, and open it on a second device to see that
+   the order synced. In Claude, ask for today's plan (`list_tasks` view `planned`) and try `plan_day`.
+
+What was already checked on the work laptop: `tools/selftest.js` (92 pass) and the UI in headless Edge in local mode
+(add, mouse and touch drag, arrow keys, reload, done, carry-over, tomorrow, ☀ toggle, editor date). Sync against the
+real Supabase was never exercised. Delete this section once step 6 is done.
+
 ## What the owner asked for (all decided, do not re-ask)
 
 - **Name: Synaptask** (synapse + task), chosen on 2026-11-16 after checking the Play Store and the web:
